@@ -12,10 +12,15 @@ git-typo is a Git `commit-msg` hook. It checks each message with [typos](https:/
 
 ## Install
 
-Install typos, then git-typo:
+Install `typos`
 
 ```sh
 brew install typos-cli
+```
+
+then `git-typos`
+
+```sh
 curl -fsSL https://raw.githubusercontent.com/luizkowalski/git-typo/main/install.sh | sh
 ```
 
