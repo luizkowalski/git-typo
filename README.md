@@ -1,0 +1,69 @@
+# git-typo
+
+Catch typos in your commit messages before they land in history.
+
+```console
+$ git commit -m "editt file"
+git-typo: editt → edit
+[a]dd these words to typos.toml, [c]ommit anyway, or [S]top?
+```
+
+git-typo is a Git `commit-msg` hook. It checks each message with [typos](https://github.com/crate-ci/typos).
+
+## Install
+
+Install typos, then git-typo:
+
+```sh
+brew install typos-cli
+curl -fsSL https://raw.githubusercontent.com/luizkowalski/git-typo/main/install.sh | sh
+```
+
+This puts `git-typo` in `~/.local/bin`. To use another directory, set `GIT_TYPO_BIN_DIR`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/luizkowalski/git-typo/main/install.sh | GIT_TYPO_BIN_DIR=/usr/local/bin sh
+```
+
+Then turn on the hook in each repository you want checked:
+
+```sh
+cd your-repo
+git-typo install
+```
+
+Prebuilt binaries exist for macOS (Apple Silicon and Intel) and Linux x86-64. On other platforms, build from source with `cargo install --git https://github.com/luizkowalski/git-typo --locked`.
+
+## What happens when you commit
+
+- **No typos:** you see `No typos found.` and the commit goes through.
+- **Typos found:** you see each typo with its suggested fix, and you choose:
+  - `a`: add the words to the repository's typos config and commit. git-typo uses the first of `typos.toml`, `_typos.toml`, or `.typos.toml` that exists, or creates `typos.toml`. Commit that file to share the exceptions with your team.
+  - `c`: commit anyway and change nothing.
+  - `s` or Enter: stop the commit. Your message is saved. Edit and retry with `git commit -e -F .git/COMMIT_EDITMSG`.
+- **typos is not installed:** you get a warning and the commit goes through.
+
+Without a terminal (in a GUI client or a script, for example), a commit with typos stops.
+
+## Update
+
+Run the install command again. Your hooks keep working because they point at the same binary.
+
+## Uninstall
+
+```sh
+rm ~/.local/bin/git-typo
+rm your-repo/.git/hooks/commit-msg
+```
+
+## Already have a commit-msg hook?
+
+`git-typo install` does not overwrite an existing hook. Add this line to your hook instead:
+
+```sh
+git-typo check "$1" || exit 1
+```
+
+## Releasing
+
+Bump `version` in `Cargo.toml`, commit, and push a `v<version>` tag. CI builds the binaries and attaches them to a GitHub release, where the install script downloads them.
