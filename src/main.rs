@@ -17,6 +17,8 @@ const EXECUTABLE: u32 = 0o755;
 const GREEN: Style = AnsiColor::Green.on_default();
 const YELLOW: Style = AnsiColor::Yellow.on_default();
 
+type Typos = BTreeMap<String, Vec<String>>;
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Finding {
@@ -146,7 +148,7 @@ fn check(message: &Path) -> Result<ExitCode> {
             {
                 eprintln!("git-typo: Fixed: {line}");
             }
-            let unfixed: BTreeMap<_, _> = typos
+            let unfixed: Typos = typos
                 .into_iter()
                 .filter(|(_, corrections)| corrections.len() != 1)
                 .collect();
@@ -161,7 +163,7 @@ fn check(message: &Path) -> Result<ExitCode> {
     }
 }
 
-fn report(typos: &BTreeMap<String, Vec<String>>) {
+fn report(typos: &Typos) {
     for (typo, corrections) in typos {
         eprintln!(
             "{YELLOW}git-typo: {typo} → {}{YELLOW:#}",
@@ -189,7 +191,7 @@ fn split_at_scissors(text: &str) -> (&str, &str) {
     (text, "")
 }
 
-fn typos(config: Option<&Path>, args: &[&str], message: &str) -> io::Result<Output> {
+fn run_typos(config: Option<&Path>, args: &[&str], message: &str) -> io::Result<Output> {
     let mut command = Command::new("typos");
     command
         .args(["--isolated", "--no-check-filenames"])
@@ -211,17 +213,14 @@ fn typos(config: Option<&Path>, args: &[&str], message: &str) -> io::Result<Outp
     child.wait_with_output()
 }
 
-fn find_typos(
-    config: Option<&Path>,
-    message: &str,
-) -> Result<Option<BTreeMap<String, Vec<String>>>> {
-    let output = match typos(config, &["--format", "json"], message) {
+fn find_typos(config: Option<&Path>, message: &str) -> Result<Option<Typos>> {
+    let output = match run_typos(config, &["--format", "json"], message) {
         Ok(output) => output,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("running typos"),
     };
     match output.status.code() {
-        Some(0) => return Ok(Some(BTreeMap::new())),
+        Some(0) => return Ok(Some(Typos::new())),
         Some(2) => {}
         _ => bail!(
             "typos failed ({}): {}{}",
@@ -230,7 +229,7 @@ fn find_typos(
             String::from_utf8_lossy(&output.stdout)
         ),
     }
-    let mut typos = BTreeMap::new();
+    let mut typos = Typos::new();
     for finding in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Finding>() {
         if let Finding::Typo { typo, corrections } = finding.context("parsing typos output")? {
             typos.insert(typo, corrections);
@@ -244,7 +243,7 @@ fn find_typos(
 }
 
 fn fix_typos(config: Option<&Path>, message: &str) -> Result<String> {
-    let output = typos(config, &["--format", "silent", "--write-changes"], message)
+    let output = run_typos(config, &["--format", "silent", "--write-changes"], message)
         .context("running typos")?;
     ensure!(
         matches!(output.status.code(), Some(0 | 2)),
