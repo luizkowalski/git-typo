@@ -117,7 +117,7 @@ fn check(message: &Path) -> Result<ExitCode> {
     let text = fs::read_to_string(message)
         .with_context(|| format!("reading commit message {}", message.display()))?;
     let (body, tail) = split_at_scissors(&text);
-    let Some(typos) = find_typos(existing_config, body)? else {
+    let Some(mut typos) = find_typos(existing_config, body)? else {
         eprintln!("{YELLOW}git-typo: typos is unavailable. Skipping spell check.{YELLOW:#}");
         return Ok(ExitCode::SUCCESS);
     };
@@ -130,7 +130,7 @@ fn check(message: &Path) -> Result<ExitCode> {
     let config = existing_config.unwrap_or(Path::new(CONFIG_NAMES[0]));
     match ask(config).context("prompting for spelling exceptions")? {
         Answer::AddWords => {
-            save_words(config, typos.keys().map(String::as_str))?;
+            save_words(config, &typos)?;
             eprintln!(
                 "git-typo: Saved exceptions to {}. Stage that file separately if you want to share it.",
                 config.display()
@@ -148,14 +148,11 @@ fn check(message: &Path) -> Result<ExitCode> {
             {
                 eprintln!("git-typo: Fixed: {line}");
             }
-            let unfixed: Typos = typos
-                .into_iter()
-                .filter(|(_, corrections)| corrections.len() != 1)
-                .collect();
-            if unfixed.is_empty() {
+            typos.retain(|_, corrections| corrections.len() != 1);
+            if typos.is_empty() {
                 return Ok(ExitCode::SUCCESS);
             }
-            report(&unfixed);
+            report(&typos);
             Ok(stop(message))
         }
         Answer::CommitAnyway => Ok(ExitCode::SUCCESS),
@@ -219,26 +216,18 @@ fn find_typos(config: Option<&Path>, message: &str) -> Result<Option<Typos>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("running typos"),
     };
-    match output.status.code() {
-        Some(0) => return Ok(Some(Typos::new())),
-        Some(2) => {}
-        _ => bail!(
-            "typos failed ({}): {}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        ),
-    }
+    ensure!(
+        matches!(output.status.code(), Some(0 | 2)),
+        "typos failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     let mut typos = Typos::new();
     for finding in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Finding>() {
         if let Finding::Typo { typo, corrections } = finding.context("parsing typos output")? {
             typos.insert(typo, corrections);
         }
     }
-    ensure!(
-        !typos.is_empty(),
-        "typos reported errors without any spelling findings"
-    );
     Ok(Some(typos))
 }
 
@@ -280,7 +269,7 @@ fn ask(config: &Path) -> io::Result<Answer> {
     })
 }
 
-fn save_words<'a>(path: &Path, words: impl Iterator<Item = &'a str>) -> Result<()> {
+fn save_words(path: &Path, typos: &Typos) -> Result<()> {
     let mut config: DocumentMut = match fs::read_to_string(path) {
         Ok(contents) => contents
             .parse()
@@ -292,7 +281,7 @@ fn save_words<'a>(path: &Path, words: impl Iterator<Item = &'a str>) -> Result<(
     default.set_implicit(true);
     let extend_words =
         config["default"].or_insert(default.into())["extend-words"].or_insert(Table::new().into());
-    for word in words {
+    for word in typos.keys() {
         extend_words[word] = value(word);
     }
     fs::write(path, config.to_string())

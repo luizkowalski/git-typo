@@ -55,6 +55,13 @@ impl Repo {
         Ok(String::from_utf8(output.stdout)?)
     }
 
+    fn subject(&self) -> Result<String> {
+        Ok(self
+            .run("git", &["log", "-1", "--format=%s"])?
+            .trim()
+            .to_owned())
+    }
+
     fn commit(&self, args: &[&str]) -> Result<(bool, String)> {
         run_in_terminal(self.git_commit(args)?, None)
     }
@@ -120,10 +127,7 @@ fn clean_message_is_committed() -> Result<()> {
     let repo = Repo::new()?;
     let (success, output) = repo.commit(&["-m", "Edit file"])?;
     assert!(success && output.contains("No typos found"), "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "Edit file"
-    );
+    assert_eq!(repo.subject()?, "Edit file");
     Ok(())
 }
 
@@ -220,10 +224,7 @@ fn committing_anyway_keeps_the_message_and_config() -> Result<()> {
     let repo = Repo::new()?;
     let (success, output) = repo.commit_answering(&["-m", "editt file"], b"c\n")?;
     assert!(success, "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "editt file"
-    );
+    assert_eq!(repo.subject()?, "editt file");
     assert!(!repo.path().join("typos.toml").exists());
     Ok(())
 }
@@ -289,10 +290,7 @@ fn fixing_corrects_the_message_and_commits() -> Result<()> {
     let repo = Repo::new()?;
     let (success, output) = repo.commit_answering(&["-m", "editt file"], b"f\n")?;
     assert!(success && output.contains("[f]ix"), "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "edit file"
-    );
+    assert_eq!(repo.subject()?, "edit file");
     assert!(!repo.path().join("typos.toml").exists());
     Ok(())
 }
@@ -317,10 +315,7 @@ fn fixing_leaves_the_verbose_diff_untouched() -> Result<()> {
     let (success, output) =
         repo.commit_answering(&["--verbose", "--edit", "-m", "editt file"], b"f\n")?;
     assert!(success, "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "edit file"
-    );
+    assert_eq!(repo.subject()?, "edit file");
     let committed = repo.run("git", &["log", "-1", "--format=%B"])?;
     assert!(!committed.contains("teh value"), "{committed}");
     let text = fs::read_to_string(repo.path().join(".git/COMMIT_EDITMSG"))?;
@@ -337,9 +332,6 @@ fn fixing_keeps_words_the_config_allows() -> Result<()> {
     )?;
     let (success, output) = repo.commit_answering(&["-m", "editt teh"], b"f\n")?;
     assert!(success, "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "edit teh"
-    );
+    assert_eq!(repo.subject()?, "edit teh");
     Ok(())
 }
