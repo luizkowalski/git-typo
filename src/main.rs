@@ -251,7 +251,13 @@ fn fix_typos(config: Option<&Path>, message: &str) -> Result<String> {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stdout).context("typos returned a message that is not UTF-8")
+    let fixed =
+        String::from_utf8(output.stdout).context("typos returned a message that is not UTF-8")?;
+    ensure!(
+        fixed.lines().count() == message.lines().count(),
+        "typos returned a fixed message with a different number of lines"
+    );
+    Ok(fixed)
 }
 
 fn ask(config: &Path) -> io::Result<Answer> {

@@ -321,6 +321,8 @@ fn fixing_leaves_the_verbose_diff_untouched() -> Result<()> {
         repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
         "edit file"
     );
+    let committed = repo.run("git", &["log", "-1", "--format=%B"])?;
+    assert!(!committed.contains("teh value"), "{committed}");
     let text = fs::read_to_string(repo.path().join(".git/COMMIT_EDITMSG"))?;
     assert!(text.contains("+teh value"), "{text}");
     Ok(())
