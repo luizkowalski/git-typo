@@ -8,7 +8,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode, Output, Stdio};
 use toml_edit::{DocumentMut, Table, value};
 
 const CONFIG_NAMES: [&str; 3] = ["typos.toml", "_typos.toml", ".typos.toml"];
@@ -30,6 +30,7 @@ enum Finding {
 
 enum Answer {
     AddWords,
+    FixAndCommit,
     CommitAnyway,
     Stop,
 }
@@ -111,7 +112,10 @@ fn check(message: &Path) -> Result<ExitCode> {
         .into_iter()
         .map(Path::new)
         .find(|path| path.is_file());
-    let Some(typos) = run_typos(existing_config, &message_body(message)?)? else {
+    let text = fs::read_to_string(message)
+        .with_context(|| format!("reading commit message {}", message.display()))?;
+    let (body, tail) = split_at_scissors(&text);
+    let Some(typos) = find_typos(existing_config, body)? else {
         eprintln!("{YELLOW}git-typo: typos is unavailable. Skipping spell check.{YELLOW:#}");
         return Ok(ExitCode::SUCCESS);
     };
@@ -119,12 +123,7 @@ fn check(message: &Path) -> Result<ExitCode> {
         eprintln!("{GREEN}git-typo: No typos found.{GREEN:#}");
         return Ok(ExitCode::SUCCESS);
     }
-    for (typo, corrections) in &typos {
-        eprintln!(
-            "{YELLOW}git-typo: {typo} → {}{YELLOW:#}",
-            corrections.join(", ")
-        );
-    }
+    report(&typos);
 
     let config = existing_config.unwrap_or(Path::new(CONFIG_NAMES[0]));
     match ask(config).context("prompting for spelling exceptions")? {
@@ -136,55 +135,91 @@ fn check(message: &Path) -> Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Answer::CommitAnyway => Ok(ExitCode::SUCCESS),
-        Answer::Stop => {
-            eprintln!(
-                "git-typo: Commit stopped. Reuse the message with -e -F {} and keep any other original options.",
-                message.display()
-            );
-            Ok(ExitCode::FAILURE)
+        Answer::FixAndCommit => {
+            let fixed = fix_typos(existing_config, body)?;
+            fs::write(message, format!("{fixed}{tail}"))
+                .with_context(|| format!("saving the fixed message to {}", message.display()))?;
+            for (_, line) in body
+                .lines()
+                .zip(fixed.lines())
+                .filter(|(old, new)| old != new)
+            {
+                eprintln!("git-typo: Fixed: {line}");
+            }
+            let unfixed: BTreeMap<_, _> = typos
+                .into_iter()
+                .filter(|(_, corrections)| corrections.len() != 1)
+                .collect();
+            if unfixed.is_empty() {
+                return Ok(ExitCode::SUCCESS);
+            }
+            report(&unfixed);
+            Ok(stop(message))
         }
+        Answer::CommitAnyway => Ok(ExitCode::SUCCESS),
+        Answer::Stop => Ok(stop(message)),
     }
 }
 
-fn message_body(path: &Path) -> Result<String> {
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("reading commit message {}", path.display()))?;
-    let body: Vec<&str> = text
-        .lines()
-        .take_while(|line| !line.ends_with(SCISSORS))
-        .collect();
-    Ok(body.join("\n"))
+fn report(typos: &BTreeMap<String, Vec<String>>) {
+    for (typo, corrections) in typos {
+        eprintln!(
+            "{YELLOW}git-typo: {typo} → {}{YELLOW:#}",
+            corrections.join(", ")
+        );
+    }
 }
 
-fn run_typos(
-    config: Option<&Path>,
-    message: &str,
-) -> Result<Option<BTreeMap<String, Vec<String>>>> {
+fn stop(message: &Path) -> ExitCode {
+    eprintln!(
+        "git-typo: Commit stopped. Reuse the message with -e -F {} and keep any other original options.",
+        message.display()
+    );
+    ExitCode::FAILURE
+}
+
+fn split_at_scissors(text: &str) -> (&str, &str) {
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_end().ends_with(SCISSORS) {
+            return text.split_at(start);
+        }
+        start += line.len();
+    }
+    (text, "")
+}
+
+fn typos(config: Option<&Path>, args: &[&str], message: &str) -> io::Result<Output> {
     let mut command = Command::new("typos");
-    command.args(["--isolated", "--format", "json", "--no-check-filenames"]);
+    command
+        .args(["--isolated", "--no-check-filenames"])
+        .args(args);
     if let Some(config) = config {
         command.arg("--config").arg(config);
     }
-    let spawned = command
+    let mut child = command
         .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).context("running typos"),
-    };
+        .spawn()?;
     child
         .stdin
         .take()
         .expect("stdin is piped")
-        .write_all(message.as_bytes())
-        .context("sending the message to typos")?;
-    let output = child.wait_with_output().context("running typos")?;
+        .write_all(message.as_bytes())?;
+    child.wait_with_output()
+}
 
+fn find_typos(
+    config: Option<&Path>,
+    message: &str,
+) -> Result<Option<BTreeMap<String, Vec<String>>>> {
+    let output = match typos(config, &["--format", "json"], message) {
+        Ok(output) => output,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("running typos"),
+    };
     match output.status.code() {
         Some(0) => return Ok(Some(BTreeMap::new())),
         Some(2) => {}
@@ -208,13 +243,25 @@ fn run_typos(
     Ok(Some(typos))
 }
 
+fn fix_typos(config: Option<&Path>, message: &str) -> Result<String> {
+    let output = typos(config, &["--format", "silent", "--write-changes"], message)
+        .context("running typos")?;
+    ensure!(
+        matches!(output.status.code(), Some(0 | 2)),
+        "typos failed to fix the message ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).context("typos returned a message that is not UTF-8")
+}
+
 fn ask(config: &Path) -> io::Result<Answer> {
     let Ok(mut tty) = OpenOptions::new().read(true).write(true).open("/dev/tty") else {
         return Ok(Answer::Stop);
     };
     write!(
         tty,
-        "[a]dd these words to {}, [c]ommit anyway, or [S]top? ",
+        "[a]dd these words to {}, [f]ix and commit, [c]ommit anyway, or [S]top? ",
         config.display()
     )?;
     tty.flush()?;
@@ -222,6 +269,7 @@ fn ask(config: &Path) -> io::Result<Answer> {
     BufReader::new(tty).read_line(&mut answer)?;
     Ok(match answer.trim().to_ascii_lowercase().as_str() {
         "a" | "add" => Answer::AddWords,
+        "f" | "fix" => Answer::FixAndCommit,
         "c" | "commit" => Answer::CommitAnyway,
         _ => Answer::Stop,
     })
