@@ -18,7 +18,7 @@ Install `typos`
 brew install typos-cli
 ```
 
-then `git-typos`
+then `git-typo`
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/luizkowalski/git-typo/main/install.sh | sh

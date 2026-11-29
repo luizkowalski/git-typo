@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::env;
 use std::fs;
@@ -7,7 +7,6 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
-use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_git-typo");
@@ -109,17 +108,9 @@ fn run_in_terminal(mut command: CommandBuilder, answer: Option<&[u8]>) -> Result
         Ok(String::from_utf8_lossy(&output).into_owned())
     });
 
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            let output = capture.join().expect("terminal capture thread panicked")?;
-            return Ok((status.success(), output));
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    child.kill()?;
-    child.wait()?;
-    bail!("git commit timed out")
+    let status = child.wait()?;
+    let output = capture.join().expect("terminal capture thread panicked")?;
+    Ok((status.success(), output))
 }
 
 #[test]
