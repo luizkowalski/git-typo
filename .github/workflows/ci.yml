@@ -27,7 +27,6 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable install typos-cli --locked
       - run: cargo +stable test --locked --release
-      - run: cargo +stable build --locked --release
       - run: mv target/release/git-typo "${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
         with:

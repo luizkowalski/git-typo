@@ -5,7 +5,7 @@ Catch typos in your commit messages before they land in history.
 ```console
 $ git commit -m "editt file"
 git-typo: editt → edit
-[a]dd these words to typos.toml, [c]ommit anyway, or [S]top?
+[a]dd these words to typos.toml, [f]ix and commit, [c]ommit anyway, or [S]top?
 ```
 
 git-typo is a Git `commit-msg` hook. It checks each message with [typos](https://github.com/crate-ci/typos).
@@ -18,7 +18,7 @@ Install `typos`
 brew install typos-cli
 ```
 
-then `git-typos`
+then `git-typo`
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/luizkowalski/git-typo/main/install.sh | sh
@@ -44,6 +44,7 @@ Prebuilt binaries exist for macOS (Apple Silicon and Intel) and Linux x86-64. On
 - **No typos:** you see `No typos found.` and the commit goes through.
 - **Typos found:** you see each typo with its suggested fix, and you choose:
   - `a`: add the words to the repository's typos config and commit. git-typo uses the first of `typos.toml`, `_typos.toml`, or `.typos.toml` that exists, or creates `typos.toml`. Commit that file to share the exceptions with your team.
+  - `f`: replace each typo with its suggested fix and commit. If a typo has several candidates (like `abd` → `and`, `bad`), git-typo fixes the rest, saves the message, and stops so you can pick.
   - `c`: commit anyway and change nothing.
   - `s` or Enter: stop the commit. Your message is saved. Edit and retry with `git commit -e -F .git/COMMIT_EDITMSG`.
 - **typos is not installed:** you get a warning and the commit goes through.

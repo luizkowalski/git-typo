@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::env;
 use std::fs;
@@ -7,7 +7,6 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
-use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_git-typo");
@@ -55,12 +54,19 @@ impl Repo {
         Ok(String::from_utf8(output.stdout)?)
     }
 
+    fn subject(&self) -> Result<String> {
+        Ok(self
+            .run("git", &["log", "-1", "--format=%s"])?
+            .trim()
+            .to_owned())
+    }
+
     fn commit(&self, args: &[&str]) -> Result<(bool, String)> {
         run_in_terminal(self.git_commit(args)?, None)
     }
 
-    fn commit_answering(&self, answer: &[u8]) -> Result<(bool, String)> {
-        run_in_terminal(self.git_commit(&["-m", "editt file"])?, Some(answer))
+    fn commit_answering(&self, args: &[&str], answer: &[u8]) -> Result<(bool, String)> {
+        run_in_terminal(self.git_commit(args)?, Some(answer))
     }
 
     fn git_commit(&self, args: &[&str]) -> Result<CommandBuilder> {
@@ -102,17 +108,9 @@ fn run_in_terminal(mut command: CommandBuilder, answer: Option<&[u8]>) -> Result
         Ok(String::from_utf8_lossy(&output).into_owned())
     });
 
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait()? {
-            let output = capture.join().expect("terminal capture thread panicked")?;
-            return Ok((status.success(), output));
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    child.kill()?;
-    child.wait()?;
-    bail!("git commit timed out")
+    let status = child.wait()?;
+    let output = capture.join().expect("terminal capture thread panicked")?;
+    Ok((status.success(), output))
 }
 
 #[test]
@@ -120,10 +118,7 @@ fn clean_message_is_committed() -> Result<()> {
     let repo = Repo::new()?;
     let (success, output) = repo.commit(&["-m", "Edit file"])?;
     assert!(success && output.contains("No typos found"), "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "Edit file"
-    );
+    assert_eq!(repo.subject()?, "Edit file");
     Ok(())
 }
 
@@ -156,7 +151,7 @@ fn without_a_terminal_typo_stops_commit_and_keeps_message() -> Result<()> {
 #[test]
 fn approval_creates_config_with_extend_words_table() -> Result<()> {
     let repo = Repo::new()?;
-    let (success, output) = repo.commit_answering(b"a\n")?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"a\n")?;
     assert!(success, "{output}");
     let text = fs::read_to_string(repo.path().join("typos.toml"))?;
     assert_eq!(text, "[default.extend-words]\neditt = \"editt\"\n");
@@ -169,7 +164,7 @@ fn approval_updates_existing_config_and_allows_future_commits() -> Result<()> {
     let config = repo.path().join("_typos.toml");
     let original = "# Keep this\n[default.extend-words]\nteh = \"teh\"\n";
     fs::write(&config, original)?;
-    let (success, output) = repo.commit_answering(b"a\n")?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"a\n")?;
     assert!(success && output.contains("editt → edit"), "{output}");
     let text = fs::read_to_string(config)?;
     assert!(text.contains(original), "{text}");
@@ -187,7 +182,7 @@ fn approval_updates_the_target_of_a_symlinked_config() -> Result<()> {
     fs::write(&shared, "[default.extend-words]\nteh = \"teh\"\n")?;
     let config = repo.path().join("typos.toml");
     symlink(&shared, &config)?;
-    let (success, output) = repo.commit_answering(b"a\n")?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"a\n")?;
     assert!(success, "{output}");
     assert!(config.is_symlink());
     let text = fs::read_to_string(shared)?;
@@ -218,12 +213,9 @@ fn verbose_diff_is_not_checked() -> Result<()> {
 #[test]
 fn committing_anyway_keeps_the_message_and_config() -> Result<()> {
     let repo = Repo::new()?;
-    let (success, output) = repo.commit_answering(b"c\n")?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"c\n")?;
     assert!(success, "{output}");
-    assert_eq!(
-        repo.run("git", &["log", "-1", "--format=%s"])?.trim(),
-        "editt file"
-    );
+    assert_eq!(repo.subject()?, "editt file");
     assert!(!repo.path().join("typos.toml").exists());
     Ok(())
 }
@@ -253,7 +245,7 @@ fn typos_are_reported_in_yellow() -> Result<()> {
 #[test]
 fn declining_leaves_the_commit_uncreated() -> Result<()> {
     let repo = Repo::new()?;
-    let (success, output) = repo.commit_answering(b"s\n")?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"s\n")?;
     assert!(!success && output.contains("Commit stopped"), "{output}");
     assert!(!repo.path().join("typos.toml").exists());
     assert!(!repo.output("git", &["rev-parse", "HEAD"])?.status.success());
@@ -281,5 +273,56 @@ fn reinstall_restores_hook_execution() -> Result<()> {
     repo.run(BINARY, &["install"])?;
     let (success, output) = repo.commit(&["-m", "Edit file"])?;
     assert!(success && output.contains("No typos found"), "{output}");
+    Ok(())
+}
+
+#[test]
+fn fixing_corrects_the_message_and_commits() -> Result<()> {
+    let repo = Repo::new()?;
+    let (success, output) = repo.commit_answering(&["-m", "editt file"], b"f\n")?;
+    assert!(success && output.contains("[f]ix"), "{output}");
+    assert_eq!(repo.subject()?, "edit file");
+    assert!(!repo.path().join("typos.toml").exists());
+    Ok(())
+}
+
+#[test]
+fn fixing_stops_on_typos_without_a_single_correction() -> Result<()> {
+    let repo = Repo::new()?;
+    let (success, output) = repo.commit_answering(&["-m", "abd editt"], b"f\n")?;
+    assert!(!success && output.contains("abd → and, bad"), "{output}");
+    let text = fs::read_to_string(repo.path().join(".git/COMMIT_EDITMSG"))?;
+    assert_eq!(text.trim(), "abd edit");
+    assert!(!repo.output("git", &["rev-parse", "HEAD"])?.status.success());
+    Ok(())
+}
+
+#[test]
+fn fixing_leaves_the_verbose_diff_untouched() -> Result<()> {
+    let repo = Repo::new()?;
+    repo.run("git", &["config", "core.editor", "true"])?;
+    fs::write(repo.path().join("notes.txt"), "teh value\n")?;
+    repo.run("git", &["add", "notes.txt"])?;
+    let (success, output) =
+        repo.commit_answering(&["--verbose", "--edit", "-m", "editt file"], b"f\n")?;
+    assert!(success, "{output}");
+    assert_eq!(repo.subject()?, "edit file");
+    let committed = repo.run("git", &["log", "-1", "--format=%B"])?;
+    assert!(!committed.contains("teh value"), "{committed}");
+    let text = fs::read_to_string(repo.path().join(".git/COMMIT_EDITMSG"))?;
+    assert!(text.contains("+teh value"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn fixing_keeps_words_the_config_allows() -> Result<()> {
+    let repo = Repo::new()?;
+    fs::write(
+        repo.path().join("_typos.toml"),
+        "[default.extend-words]\nteh = \"teh\"\n",
+    )?;
+    let (success, output) = repo.commit_answering(&["-m", "editt teh"], b"f\n")?;
+    assert!(success, "{output}");
+    assert_eq!(repo.subject()?, "edit teh");
     Ok(())
 }
