@@ -44,8 +44,12 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [command] if command == "install" => install().map(|()| ExitCode::SUCCESS),
         [command, path] if command == "check" => check(Path::new(path)),
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("git-typo {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
         _ => Err(anyhow!(
-            "usage: git-typo install | git-typo check <commit-message-file>"
+            "usage: git-typo install | git-typo check <commit-message-file> | git-typo --version"
         )),
     };
     result.unwrap_or_else(|error| {
