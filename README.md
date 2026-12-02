@@ -53,7 +53,7 @@ Without a terminal (in a GUI client or a script, for example), a commit with typ
 
 ## Update
 
-Run the install command again. Your hooks keep working because they point at the same binary.
+Run the install command again. Your hooks keep working because they point at the same binary. Run `git-typo --version` to see which version is installed.
 
 ## Uninstall
 

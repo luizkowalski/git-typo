@@ -326,3 +326,35 @@ fn fixing_keeps_words_the_config_allows() -> Result<()> {
     assert_eq!(repo.subject()?, "edit teh");
     Ok(())
 }
+
+fn outside_repo(args: &[&str]) -> Result<Output> {
+    let directory = tempfile::tempdir()?;
+    Ok(Command::new(BINARY)
+        .args(args)
+        .current_dir(directory.path())
+        .output()?)
+}
+
+#[test]
+fn version_flags_print_the_package_version() -> Result<()> {
+    for flag in ["--version", "-V"] {
+        let output = outside_repo(&[flag])?;
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{flag}: {output:?}"
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            format!("git-typo {}\n", env!("CARGO_PKG_VERSION"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn version_flag_with_extra_arguments_shows_usage() -> Result<()> {
+    let output = outside_repo(&["--version", "extra"])?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("git-typo --version"));
+    Ok(())
+}
