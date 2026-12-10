@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: git-typo-linux-x86_64
+          - os: macos-15
+            asset: git-typo-macos-arm64
+          - os: macos-15-intel
+            asset: git-typo-macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match Cargo.toml version $version"; exit 1; }
+
+      - run: rustup update stable
+      - run: cargo +stable build --locked --release
+      - run: mv target/release/git-typo "${{ matrix.asset }}"
+
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "${{ matrix.asset }}" --clobber
