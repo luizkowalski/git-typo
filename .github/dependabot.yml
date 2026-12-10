@@ -13,3 +13,10 @@ updates:
       interval: daily
       time: "10:00"
       timezone: Europe/Berlin
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: daily
+      time: "10:00"
+      timezone: Europe/Berlin

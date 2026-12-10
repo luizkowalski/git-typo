@@ -24,13 +24,14 @@ jobs:
       TAG: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@v7
+      - run: rustup toolchain install
+
       - name: Check version
         run: |
           version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
           [ "$TAG" = "v$version" ] || { echo "::error::Tag $TAG does not match Cargo.toml version $version"; exit 1; }
 
-      - run: rustup update stable
-      - run: cargo +stable build --locked --release
+      - run: cargo build --locked --release
       - run: mv target/release/git-typo "${{ matrix.asset }}"
 
       - name: Upload
