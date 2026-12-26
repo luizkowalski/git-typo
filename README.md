@@ -74,4 +74,4 @@ git-typo check "$1" || exit 1
 
 ## Releasing
 
-Bump `version` in `Cargo.toml` and push it to `main`. Then create a release on GitHub with a new `v<version>` tag. The release workflow builds the binaries and attaches them to the release, where the install script downloads them. The workflow fails if the tag does not match the version in `Cargo.toml`.
+Bump `version` in `Cargo.toml` and run `cargo check` to update `Cargo.lock`. Commit both files and push them to `main`. When CI passes, create a release on GitHub with a new `v<version>` tag. The release workflow builds the binaries and attaches them to the release, where the install script downloads them. The workflow fails if the tag does not match the version in `Cargo.toml`.
