@@ -49,7 +49,9 @@ Prebuilt binaries exist for macOS (Apple Silicon and Intel) and Linux x86-64. On
   - `s` or Enter: stop the commit. Your message is saved. Edit and retry with `git commit -e -F .git/COMMIT_EDITMSG`.
 - **typos is not installed:** you get a warning and the commit goes through.
 
-Without a terminal (in a GUI client or a script, for example), a commit with typos stops.
+Without a terminal, or when another program captures the output (a GUI client, lazygit, or a script, for example), a commit with typos stops without asking.
+
+In lazygit, the typos appear in the command log. Press `c` to edit your message and try again, or `w` to commit without the hook.
 
 ## Update
 
