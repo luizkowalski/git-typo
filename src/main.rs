@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Display;
 use std::fs::{self, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, IsTerminal, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -264,6 +264,9 @@ fn fix_typos(config: &Path, message: &str) -> Result<String> {
 }
 
 fn ask(config: &Path) -> io::Result<Answer> {
+    if !io::stderr().is_terminal() {
+        return Ok(Answer::Stop);
+    }
     let Ok(mut tty) = OpenOptions::new().read(true).write(true).open("/dev/tty") else {
         return Ok(Answer::Stop);
     };

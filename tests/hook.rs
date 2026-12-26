@@ -149,6 +149,22 @@ fn without_a_terminal_typo_stops_commit_and_keeps_message() -> Result<()> {
 }
 
 #[test]
+fn captured_output_stops_commit_without_prompting() -> Result<()> {
+    let repo = Repo::new()?;
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-c", "git commit --allow-empty -m 'editt file' 2>&1 | cat"]);
+    command.cwd(repo.path());
+    for (key, value) in GIT_ENV {
+        command.env(key, value);
+    }
+    let (_, output) = run_in_terminal(command, Some(b"c\n"))?;
+    assert!(output.contains("Commit stopped"), "{output}");
+    assert!(!output.contains("[c]ommit anyway"), "{output}");
+    assert!(!repo.output("git", &["rev-parse", "HEAD"])?.status.success());
+    Ok(())
+}
+
+#[test]
 fn approval_creates_config_with_extend_words_table() -> Result<()> {
     let repo = Repo::new()?;
     let (success, output) = repo.commit_answering(&["-m", "editt file"], b"a\n")?;
